@@ -16,7 +16,8 @@ import net.minecraftforge.registries.ForgeRegistries;
 
 /**
  * 液体燃烧配方:液体 → (普通燃烧时间, 喷火燃烧时间)。
- * 每次燃烧消耗一整罐(1000 mB),故 {@code burntime}/{@code superheattime} 即"每 1000 mB 液体的燃烧 tick 数"。
+ * {@code burntime}/{@code superheattime} 按满罐 1000 mB 定义("每 1000 mB 液体的燃烧 tick 数"),
+ * 实际消耗时按罐内油量比例折算。
  */
 public class LiquidBurning implements Recipe<FluidContainer>
 {

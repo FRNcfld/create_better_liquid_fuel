@@ -35,7 +35,7 @@ import java.util.Optional;
  * 参考 LiquidBurner 模组技术文档实现:
  * <ul>
  *   <li>注入 1000 mB 流体储罐并暴露 {@code FLUID_HANDLER} 能力,机械管道/机械手可直接灌入液体。</li>
- *   <li>满罐时消耗整罐作为一次燃料:优先匹配 {@code create_better_liquid_fuel:liquidburning} 配方,否则按标签回退(特殊 1000 / 普通 1600 tick)。</li>
+ *   <li>罐内有液体时按实际油量折算消耗:优先匹配 {@code create_better_liquid_fuel:liquidburning} 配方,否则按标签回退(特殊 1000 / 普通 1600 tick,按满罐 1000 mB)。</li>
  *   <li>配方 {@code superheattime > 0} 使燃烧器进入喷火(SPECIAL)状态,持续加热时间由 {@code @ModifyConstant} 接管。</li>
  * </ul>
  *
@@ -97,7 +97,7 @@ public abstract class BlazeBurnerBlockEntityMixin extends SmartBlockEntity
 		return super.getCapability(cap, side);
 	}
 
-	/** 储罐内容变化回调 + 燃料耗尽时调用;前提:储罐必须恰好满 */
+	/** 储罐内容变化回调 + 燃料耗尽时调用;罐内有液体即按实际油量折算消耗 */
 	@Unique
 	private void tryConsumeLiquid()
 	{
@@ -105,7 +105,8 @@ public abstract class BlazeBurnerBlockEntityMixin extends SmartBlockEntity
 		{
 			return; // NBT 加载期间不消耗燃料,防止刚恢复的储罐被立刻排空
 		}
-		if (tank.getFluidAmount() != tank.getCapacity())
+		int amount = tank.getFluidAmount();
+		if (amount <= 0)
 		{
 			return;
 		}
@@ -126,6 +127,8 @@ public abstract class BlazeBurnerBlockEntityMixin extends SmartBlockEntity
 			newFuel = BlazeBurnerBlockEntity.FuelType.NORMAL;
 			newBurnTime = 1600;
 		}
+		// 按实际油量折算(标签值按满罐 1000 mB 定义),避免 1 mB 也烧满整段
+		newBurnTime = Math.max(1, (int) ((long) newBurnTime * amount / tank.getCapacity()));
 		consumeLiquid(newFuel, newBurnTime);
 	}
 
@@ -147,24 +150,27 @@ public abstract class BlazeBurnerBlockEntityMixin extends SmartBlockEntity
 		}
 		LiquidBurning found = recipe.get();
 		BlazeBurnerBlockEntity.FuelType newFuel;
-		int newBurnTime;
+		int recipeBurnTime;
 		if (found.getSuperheattime() > 0)
 		{
 			newFuel = BlazeBurnerBlockEntity.FuelType.SPECIAL;
-			newBurnTime = found.getSuperheattime();
+			recipeBurnTime = found.getSuperheattime();
 			lb = found;
 		}
 		else
 		{
 			newFuel = BlazeBurnerBlockEntity.FuelType.NORMAL;
-			newBurnTime = found.getBurntime();
+			recipeBurnTime = found.getBurntime();
 			lb = null;
 		}
+		// 配方时间按满罐 1000 mB 定义,按实际油量折算
+		int newBurnTime = Math.max(1,
+				(int) ((long) recipeBurnTime * tank.getFluidAmount() / tank.getCapacity()));
 		consumeLiquid(newFuel, newBurnTime);
 		return true;
 	}
 
-	/** 门控 + 状态写入 + 排空整罐 */
+	/** 门控 + 状态写入 + 排空罐内实际油量 */
 	@Unique
 	private void consumeLiquid(BlazeBurnerBlockEntity.FuelType newFuel, int newBurnTime)
 	{
@@ -201,7 +207,7 @@ public abstract class BlazeBurnerBlockEntityMixin extends SmartBlockEntity
 			playSound();
 			updateBlockState();
 		}
-		tank.drain(tank.getCapacity(), IFluidHandler.FluidAction.EXECUTE);
+		tank.drain(tank.getFluidAmount(), IFluidHandler.FluidAction.EXECUTE);
 	}
 
 	/** 把 Create 维持"烈焰(kindled)"状态的常量 5000 替换为 superheat 配方的普通燃烧时间 */
@@ -217,16 +223,18 @@ public abstract class BlazeBurnerBlockEntityMixin extends SmartBlockEntity
 		return constant;
 	}
 
-	/** 燃料耗尽时用满罐液体续料(在 tick 中第二次 updateBlockState 之前) */
+	/**
+	 * 燃料耗尽 / 超燃转为普通燃烧时用罐内液体续料(在 tick 中第二次 updateBlockState 之前)。
+	 * Create 的 tick 只有 remainingBurnTime 归零才会走到这里,此时 activeFuel 要么是刚由 SPECIAL
+	 * 改写成的 NORMAL(remainingBurnTime 被设为 5000 左右),要么是 NONE;两种情况都应尝试消耗罐内
+	 * 液体,否则罐里有油时超燃结束仍会白烧一段普通燃烧。
+	 */
 	@Inject(method = "tick", at = @At(value = "INVOKE",
 			target = "Lcom/simibubi/create/content/processing/burner/BlazeBurnerBlockEntity;updateBlockState()V",
 			shift = At.Shift.BEFORE, ordinal = 1), remap = false)
 	public void liquidFuel$appendTick(CallbackInfo ci)
 	{
-		if (remainingBurnTime <= 0)
-		{
-			tryConsumeLiquid();
-		}
+		tryConsumeLiquid();
 	}
 
 	/**
