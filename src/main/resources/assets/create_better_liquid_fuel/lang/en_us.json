@@ -5,5 +5,7 @@
   "create_better_liquid_fuel.jei.intensity.superheat": "Superheated",
   "create_better_liquid_fuel.jei.burn_time": "Burn Time: %s s",
   "create_better_liquid_fuel.jei.superheat_time": "Superheat: %s s",
-  "create_better_liquid_fuel.jei.ember_time": "Ember Time: %s s"
+  "create_better_liquid_fuel.jei.ember_time": "Ember Time: %s s",
+  "create_better_liquid_fuel.jei.liquid_cooling": "Liquid Fuel Cooling",
+  "create_better_liquid_fuel.jei.cooling_time": "Cooling Time: %s s"
 }
