@@ -6,7 +6,6 @@ import com.frnc.create_better_liquid_fuel.liquidburner.RecipeRegistry;
 import com.frnc.create_better_liquid_fuel.liquidburner.Tags;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlockEntity;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
-import com.simibubi.create.foundation.fluid.SmartFluidTank;
 import com.yision.fluidlogistics.content.processing.snowGolemFreezer.SnowGolemFreezerBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -14,7 +13,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.fluids.FluidStack;
 import net.minecraftforge.fluids.capability.IFluidHandler;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -37,13 +35,6 @@ import java.util.Optional;
 @Mixin(value = SnowGolemFreezerBlockEntity.class, remap = false)
 public abstract class SnowGolemFreezerBlockEntityMixin extends SmartBlockEntity
 {
-	@Shadow(remap = false)
-	protected BlazeBurnerBlockEntity.FuelType activeFuel;
-	@Shadow(remap = false)
-	protected int remainingBurnTime;
-	@Shadow(remap = false)
-	private SmartFluidTank fuelTank;
-
 	protected SnowGolemFreezerBlockEntityMixin(BlockEntityType<?> type, BlockPos pos, BlockState state)
 	{
 		super(type, pos, state);
@@ -53,12 +44,17 @@ public abstract class SnowGolemFreezerBlockEntityMixin extends SmartBlockEntity
 	@Inject(method = "consumeFluidFuel", at = @At("HEAD"), cancellable = true, remap = false)
 	private void liquidFuel$consumeFreezerLiquid(CallbackInfo ci)
 	{
-		BlazeBurnerBlockEntity self = (BlazeBurnerBlockEntity) (Object) this;
-		if (self.isCreative() || remainingBurnTime > 0 || fuelTank.isEmpty())
+		SnowGolemFreezerBlockEntity self = (SnowGolemFreezerBlockEntity) (Object) this;
+		if (self.isCreative() || self.getRemainingBurnTime() > 0)
 		{
-			return; // 冷却中/空罐/创造模式: 交给原方法(它同样直接返回)
+			return; // 冷却中/创造模式: 交给原方法(它同样直接返回)
 		}
-		FluidStack fluidStack = fuelTank.getFluid();
+		IFluidHandler fuelInput = self.getFuelInput();
+		FluidStack fluidStack = fuelInput.getFluidInTank(0);
+		if (fluidStack.isEmpty())
+		{
+			return; // 空罐: 交给原方法(它同样直接返回)
+		}
 		if (!fluidStack.getFluid().is(Tags.SNOW_GOLEM_FREEZER_FUEL_ALL))
 		{
 			return; // 不是本 mod 的冷却液: 保留冷却室原有的流体燃料逻辑
@@ -70,11 +66,17 @@ public abstract class SnowGolemFreezerBlockEntityMixin extends SmartBlockEntity
 		{
 			return; // 标签命中但没有时间定义: 不消耗(与烈焰人燃烧室一致)
 		}
+		int capacity = fuelInput.getTankCapacity(0);
+		if (capacity <= 0)
+		{
+			return;
+		}
 		// 按实际油量折算(配方/标签值按满罐 1000 mB 定义)
-		remainingBurnTime = Math.max(1, (int) ((long) coolTime * amount / fuelTank.getCapacity()));
-		activeFuel = BlazeBurnerBlockEntity.FuelType.NORMAL;
+		SnowGolemFreezerFuelAccessor accessor = (SnowGolemFreezerFuelAccessor) (Object) this;
+		accessor.liquidFuel$setRemainingBurnTime(Math.max(1, (int) ((long) coolTime * amount / capacity)));
+		accessor.liquidFuel$setActiveFuel(BlazeBurnerBlockEntity.FuelType.NORMAL);
 		self.updateBlockState();
-		fuelTank.drain(amount, IFluidHandler.FluidAction.EXECUTE);
+		fuelInput.drain(amount, IFluidHandler.FluidAction.EXECUTE);
 		self.notifyUpdate();
 	}
 
